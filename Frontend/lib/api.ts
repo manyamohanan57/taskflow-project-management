@@ -81,6 +81,26 @@ export const statuses = ["Pending", "In Progress", "In Review", "Completed"];
 export const priorities = ["Low", "Medium", "High", "Critical"];
 export const projectStatuses = ["Planning", "Active", "On Hold", "Completed"];
 
+export function taskTransitions(role: Role, status: string): string[] {
+  if (role === "developer") {
+    if (status === "Pending") return ["In Progress"];
+    if (status === "In Progress") return ["In Review", "Pending"];
+  }
+  if (role === "manager") {
+    if (status === "In Review") return ["Completed", "In Progress"];
+    if (status === "Completed") return ["In Progress"];
+  }
+  return [];
+}
+
+export function taskStatusLabel(role: Role, status: string) {
+  if (status === "In Progress")
+    return role === "manager" ? "Request changes / reopen" : "Start work";
+  if (status === "In Review") return "Submit for review";
+  if (status === "Completed") return "Approve task";
+  return "Move to pending";
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,

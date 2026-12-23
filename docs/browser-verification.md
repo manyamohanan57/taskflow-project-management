@@ -3,7 +3,7 @@
 ## Environment
 
 - Windows local development workspace, Node.js and Python 3.14.
-- PostgreSQL 17.12 (isolated demonstration instance), using the SQLAlchemy PostgreSQL dialect and Alembic migration.
+- PostgreSQL 17.12 (isolated demonstration database for the refreshed UI), using the SQLAlchemy PostgreSQL dialect and Alembic migration.
 - Next.js production build checked separately from the live browser development server.
 
 ## Live browser workflow
@@ -15,17 +15,21 @@
 | Administrator creates a project and assigns a manager and developer | Pass |
 | Project details display the assigned team and dates | Pass |
 | Project manager signs in and creates a task with a priority, assignment and deadline | Pass |
+| Task list and status board show the same scoped work items | Pass |
+| Project filter applies to both task views | Pass |
+| Manager's inline edit action opens the populated task form | Pass |
 | Developer signs in and sees the assigned task | Pass |
-| Developer starts the task, posts a comment and submits for review | Pass |
+| Developer starts the task through the inline status control, posts a comment and submits for review | Pass |
 | Project manager approves the review and changes the task to Completed | Pass |
 | Task detail displays the comment, activity history, actors and timestamps | Pass |
 | Updated analytics reflect the completed work | Pass |
 | Profile and Swagger API documentation render | Pass |
-| Mobile dashboard and task list fit a 390 px viewport without horizontal page overflow | Pass |
+| Mobile dashboard, task list and status board fit a 390 px viewport without horizontal page overflow | Pass |
 | Final project/member selection, task search and task pagination | Pass |
+| Priority filter, overdue filter, due-date sorting and clear filters in the task list | Pass |
 | Browser JavaScript errors during the end-to-end workflow | None observed |
 
-Screenshots in `screenshots/` were captured from the running application using real database-backed demonstration records. The MP4 captures the live desktop workflow involving all three roles.
+The 21 screenshots in `screenshots/` were captured from the refreshed application using synthetic, database-backed demonstration records in a separate verification database. The MP4 captures the live desktop workflow involving all three roles, including the list and status board.
 
 ## Run and stop check
 

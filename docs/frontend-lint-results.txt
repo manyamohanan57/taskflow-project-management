@@ -1,2 +1,5 @@
-npm notice run frontend@0.1.0 lint
-npm notice run eslint
+npm run lint
+> frontend@0.1.0 lint
+> eslint
+
+Exit 0. No lint errors or warnings.

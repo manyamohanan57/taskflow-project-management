@@ -9,6 +9,7 @@ import {
   ClipboardList,
   FolderKanban,
   ListTodo,
+  PencilLine,
   Timer,
   TrendingUp,
 } from "lucide-react";
@@ -18,6 +19,8 @@ import {
   type User,
   dateLabel,
   roles,
+  taskStatusLabel,
+  taskTransitions,
 } from "@/lib/api";
 import {
   Avatar,
@@ -29,7 +32,51 @@ import {
   useResource,
 } from "./ui";
 
-export function TaskTable({ tasks }: { tasks: Task[] }) {
+export function TaskStatusControl({
+  task,
+  user,
+  busy,
+  onChange,
+}: {
+  task: Task;
+  user?: User;
+  busy?: boolean;
+  onChange?: (task: Task, status: string) => void;
+}) {
+  const transitions = user ? taskTransitions(user.role, task.status) : [];
+  if (!onChange || !user || !transitions.length)
+    return <Badge text={task.status} />;
+  return (
+    <select
+      className={`task-status-select ${task.status.toLowerCase().replaceAll(" ", "-")}`}
+      value={task.status}
+      aria-label={`Status of ${task.title}`}
+      disabled={busy}
+      onChange={(event) => onChange(task, event.target.value)}
+    >
+      <option value={task.status}>{task.status}</option>
+      {transitions.map((status) => (
+        <option key={status} value={status}>
+          {taskStatusLabel(user.role, status)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function TaskTable({
+  tasks,
+  user,
+  busy,
+  onStatusChange,
+  onEdit,
+}: {
+  tasks: Task[];
+  user?: User;
+  busy?: boolean;
+  onStatusChange?: (task: Task, status: string) => void;
+  onEdit?: (task: Task) => void;
+}) {
   if (!tasks.length)
     return (
       <Empty
@@ -42,11 +89,12 @@ export function TaskTable({ tasks }: { tasks: Task[] }) {
       <table>
         <thead>
           <tr>
-            <th>Task name</th>
+            <th>Work item</th>
             <th>Assignee</th>
             <th>Priority</th>
             <th>Status</th>
             <th>Due date</th>
+            <th>Updated</th>
             <th>
               <span className="sr-only">Details</span>
             </th>
@@ -76,7 +124,12 @@ export function TaskTable({ tasks }: { tasks: Task[] }) {
                 <Badge text={task.priority} />
               </td>
               <td data-label="Status">
-                <Badge text={task.status} />
+                <TaskStatusControl
+                  task={task}
+                  user={user}
+                  busy={busy}
+                  onChange={onStatusChange}
+                />
               </td>
               <td
                 data-label="Due date"
@@ -87,14 +140,27 @@ export function TaskTable({ tasks }: { tasks: Task[] }) {
                   <small className="cell-subtitle overdue-text">Overdue</small>
                 )}
               </td>
+              <td data-label="Updated">{dateLabel(task.updated_at)}</td>
               <td>
-                <Link
-                  className="icon-button"
-                  aria-label={`Open ${task.title}`}
-                  href={`/workspace/tasks/${task.id}`}
-                >
-                  <ArrowUpRight size={18} />
-                </Link>
+                <div className="row-actions">
+                  {onEdit && (
+                    <button
+                      className="icon-button"
+                      title="Edit task"
+                      aria-label={`Edit ${task.title}`}
+                      onClick={() => onEdit(task)}
+                    >
+                      <PencilLine size={16} />
+                    </button>
+                  )}
+                  <Link
+                    className="icon-button"
+                    aria-label={`Open ${task.title}`}
+                    href={`/workspace/tasks/${task.id}`}
+                  >
+                    <ArrowUpRight size={18} />
+                  </Link>
+                </div>
               </td>
             </tr>
           ))}
@@ -151,6 +217,13 @@ export function DashboardView({ user }: { user: User }) {
       caption: `${data.pending} pending · ${data.in_progress} in progress`,
     },
     {
+      label: "In progress",
+      value: data.in_progress,
+      Icon: Timer,
+      color: "blue",
+      caption: `${data.in_review} awaiting review`,
+    },
+    {
       label: "Completed",
       value: data.completed,
       Icon: CheckCircle2,
@@ -191,6 +264,18 @@ export function DashboardView({ user }: { user: User }) {
           </article>
         ))}
       </div>
+      <section className="panel recent">
+        <div className="panel-heading">
+          <div>
+            <h2>{user.role === "developer" ? "My work" : "Recent tasks"}</h2>
+            <p>Latest updates across assigned projects</p>
+          </div>
+          <Link className="text-action" href="/workspace/tasks">
+            View all tasks <ArrowUpRight size={17} />
+          </Link>
+        </div>
+        <TaskTable tasks={data.recent_tasks} />
+      </section>
       <div className="chart-grid">
         <section className="panel">
           <div className="panel-heading">
@@ -266,18 +351,6 @@ export function DashboardView({ user }: { user: User }) {
           </div>
         </section>
       </div>
-      <section className="panel recent">
-        <div className="panel-heading">
-          <div>
-            <h2>Recent tasks</h2>
-            <p>Your latest task updates</p>
-          </div>
-          <Link className="text-action" href="/workspace/tasks">
-            View all tasks <ArrowUpRight size={17} />
-          </Link>
-        </div>
-        <TaskTable tasks={data.recent_tasks} />
-      </section>
       {user.role !== "developer" && (
         <section className="panel">
           <div className="panel-heading">

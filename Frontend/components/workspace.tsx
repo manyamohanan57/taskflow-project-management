@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ChevronDown,
   ChevronRight,
   ClipboardList,
   FolderKanban,
@@ -101,7 +100,7 @@ export function Workspace({
     <div className="workspace">
       <aside className={`sidebar ${mobile ? "open" : ""}`}>
         <div className="sidebar-brand">
-          <Brand light />
+          <Brand />
           <button
             className="mobile-close icon-button"
             aria-label="Close navigation"
@@ -116,7 +115,6 @@ export function Workspace({
             <strong>TaskFlow Workspace</strong>
             <small>{roles[user.role]}</small>
           </div>
-          <ChevronDown size={15} />
         </div>
         <div className="nav-label">WORKSPACE</div>
         <nav>
@@ -187,7 +185,7 @@ export function Workspace({
           <Link href="/workspace/profile" className="top-profile">
             <Avatar name={user.name} />
             <span>{user.name}</span>
-            <ChevronDown size={15} />
+            <ChevronRight size={15} />
           </Link>
         </header>
         <main className="content">

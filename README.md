@@ -1,6 +1,6 @@
 # TaskFlow
 
-TaskFlow is a full-stack project and team management platform for administrators, project managers and developers. It supports project membership, task assignments and reviews, collaboration, activity history, and database-backed dashboards.
+TaskFlow is a full-stack project and team management platform for administrators, project managers and developers. It supports project membership, task assignments and reviews, collaboration, activity history, and database-backed dashboards. The task workspace provides a project-filtered list and a status board, with role-appropriate task updates and a separate comments/history view.
 
 ## Architecture
 

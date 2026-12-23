@@ -221,7 +221,10 @@ export function useResource<T>(
   useEffect(() => {
     const controller = new AbortController();
     load(path, controller.signal)
-      .then((data) => setState({ data, error: "", loading: false, key }))
+      .then((data) => {
+        if (!controller.signal.aborted)
+          setState({ data, error: "", loading: false, key });
+      })
       .catch((error) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) {

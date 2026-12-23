@@ -7,9 +7,11 @@ import {
   ArrowUpRight,
   CalendarDays,
   FolderKanban,
+  LayoutGrid,
+  List,
+  PencilLine,
   Plus,
   Search,
-  SlidersHorizontal,
   Trash2,
   UserRound,
   UsersRound,
@@ -18,11 +20,14 @@ import { useState, type FormEvent } from "react";
 import {
   api,
   dateLabel,
+  fetchAllPages,
   message,
   priorities,
   projectStatuses,
   roles,
   statuses,
+  taskStatusLabel,
+  taskTransitions,
   type Activity,
   type Comment,
   type Page,
@@ -41,7 +46,7 @@ import {
   Success,
   useResource,
 } from "./ui";
-import { TaskTable } from "./dashboard";
+import { TaskStatusControl, TaskTable } from "./dashboard";
 import { ProjectForm, TaskForm, UserForm } from "./forms";
 
 function SearchInput({
@@ -522,28 +527,159 @@ export function ProjectDetail({ user, id }: { user: User; id: string }) {
   );
 }
 
+function TaskBoard({
+  tasks,
+  user,
+  busy,
+  onStatusChange,
+  onEdit,
+}: {
+  tasks: Task[];
+  user: User;
+  busy: boolean;
+  onStatusChange: (task: Task, status: string) => void;
+  onEdit?: (task: Task) => void;
+}) {
+  return (
+    <div className="task-board">
+      {statuses.map((status) => {
+        const items = tasks.filter((task) => task.status === status);
+        return (
+          <section
+            className="board-column"
+            key={status}
+            aria-label={`${status} tasks`}
+          >
+            <div className="board-column-header">
+              <Badge text={status} />
+              <span>{items.length}</span>
+            </div>
+            <div className="board-items">
+              {items.map((task) => (
+                <article className="board-card" key={task.id}>
+                  <div className="board-card-meta">
+                    <span>TF-{String(task.id).padStart(3, "0")}</span>
+                    <Badge text={task.priority} />
+                  </div>
+                  <Link
+                    className="board-card-title"
+                    href={`/workspace/tasks/${task.id}`}
+                  >
+                    {task.title}
+                  </Link>
+                  <span className="muted board-project">
+                    {task.project_name}
+                  </span>
+                  <div className="board-card-due">
+                    <CalendarDays size={14} />
+                    <span className={task.overdue ? "overdue-text" : ""}>
+                      {dateLabel(task.due_date)}
+                      {task.overdue ? " · Overdue" : ""}
+                    </span>
+                  </div>
+                  <div className="board-card-footer">
+                    <div className="person">
+                      <Avatar name={task.assignee_name} />
+                      <span>{task.assignee_name}</span>
+                    </div>
+                    {onEdit && (
+                      <button
+                        className="icon-button"
+                        aria-label={`Edit ${task.title}`}
+                        onClick={() => onEdit(task)}
+                      >
+                        <PencilLine size={15} />
+                      </button>
+                    )}
+                  </div>
+                  {taskTransitions(user.role, task.status).length > 0 && (
+                    <TaskStatusControl
+                      task={task}
+                      user={user}
+                      busy={busy}
+                      onChange={onStatusChange}
+                    />
+                  )}
+                </article>
+              ))}
+              {!items.length && <p className="board-empty">No tasks</p>}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function TasksView({ user }: { user: User }) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [priority, setPriority] = useState("");
   const [sort, setSort] = useState("due_asc");
   const [overdue, setOverdue] = useState(false);
+  const [project, setProject] = useState("");
+  const [view, setView] = useState<"list" | "board">("list");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Task | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
+  const projects = useResource<Page<Project>>(
+    "/projects",
+    0,
+    fetchAllPages<Project>,
+  );
   const query = new URLSearchParams({
     search,
     sort,
-    page: String(page),
-    page_size: "10",
     overdue: String(overdue),
   });
   if (status) query.set("status", status);
   if (priority) query.set("priority", priority);
+  if (project) query.set("project_id", project);
+  if (view === "list") {
+    query.set("page", String(page));
+    query.set("page_size", "10");
+  }
   const { data, error, loading } = useResource<Page<Task>>(
     `/tasks?${query}`,
     refresh,
+    view === "board" ? fetchAllPages<Task> : undefined,
+  );
+  async function changeStatus(task: Task, nextStatus: string) {
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      await api(`/tasks/${task.id}/status`, "PATCH", { status: nextStatus });
+      setNotice(
+        `TF-${String(task.id).padStart(3, "0")} moved to ${nextStatus}.`,
+      );
+      if (
+        (status && status !== nextStatus) ||
+        (overdue && nextStatus === "Completed")
+      )
+        setPage(1);
+      setRefresh((value) => value + 1);
+    } catch (err) {
+      setActionError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function clearFilters() {
+    setSearch("");
+    setStatus("");
+    setPriority("");
+    setProject("");
+    setOverdue(false);
+    setSort("due_asc");
+    setPage(1);
+  }
+  const hasFilters = Boolean(
+    search || project || status || priority || overdue || sort !== "due_asc",
   );
   return (
     <>
@@ -559,7 +695,37 @@ export function TasksView({ user }: { user: User }) {
         }
       />
       <Success text={notice} />
+      <ErrorBox error={actionError} />
       <section className="panel">
+        <div className="task-view-toolbar">
+          <div className="view-switcher" role="group" aria-label="Task view">
+            <button
+              className={view === "list" ? "selected" : ""}
+              aria-pressed={view === "list"}
+              onClick={() => {
+                setView("list");
+                setPage(1);
+              }}
+            >
+              <List size={17} /> List
+            </button>
+            <button
+              className={view === "board" ? "selected" : ""}
+              aria-pressed={view === "board"}
+              onClick={() => {
+                setView("board");
+                setPage(1);
+              }}
+            >
+              <LayoutGrid size={17} /> Board
+            </button>
+          </div>
+          {data && (
+            <span className="muted">
+              {data.total} {data.total === 1 ? "task" : "tasks"}
+            </span>
+          )}
+        </div>
         <div className="filters">
           <SearchInput
             value={search}
@@ -569,6 +735,22 @@ export function TasksView({ user }: { user: User }) {
             }}
             placeholder="Search tasks…"
           />
+          <select
+            aria-label="Project filter"
+            value={project}
+            onChange={(event) => {
+              setProject(event.target.value);
+              setPage(1);
+            }}
+            disabled={projects.loading}
+          >
+            <option value="">All projects</option>
+            {projects.data?.items.map((item) => (
+              <option value={item.id} key={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
           <SelectFilter
             label="All statuses"
             options={statuses}
@@ -610,15 +792,35 @@ export function TasksView({ user }: { user: User }) {
             />{" "}
             Overdue
           </label>
-          <SlidersHorizontal size={18} className="muted" />
+          {hasFilters && (
+            <button className="text-action clear-filter" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
         </div>
+        <ErrorBox error={projects.error} />
         <ErrorBox error={error} />
         {loading ? (
           <Loading />
         ) : (
-          data && (
+          data &&
+          (view === "board" ? (
+            <TaskBoard
+              tasks={data.items}
+              user={user}
+              busy={busy}
+              onStatusChange={changeStatus}
+              onEdit={user.role === "manager" ? setEditing : undefined}
+            />
+          ) : (
             <>
-              <TaskTable tasks={data.items} />
+              <TaskTable
+                tasks={data.items}
+                user={user}
+                busy={busy}
+                onStatusChange={changeStatus}
+                onEdit={user.role === "manager" ? setEditing : undefined}
+              />
               <Pagination
                 page={page}
                 total={data.total}
@@ -626,16 +828,23 @@ export function TasksView({ user }: { user: User }) {
                 onChange={setPage}
               />
             </>
-          )
+          ))
         )}
       </section>
-      {creating && (
+      {(creating || editing) && (
         <TaskForm
-          onClose={() => setCreating(false)}
+          task={editing || undefined}
+          initialProject={project ? Number(project) : undefined}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
           onSaved={() => {
             setCreating(false);
+            setEditing(null);
+            setPage(1);
             setRefresh((value) => value + 1);
-            setNotice("Task created and assigned.");
+            setNotice(editing ? "Task updated." : "Task created and assigned.");
           }}
         />
       )}
@@ -658,6 +867,9 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
   } = useResource<Task>(`/tasks/${id}`, refresh);
   const [commentPage, setCommentPage] = useState(1);
   const [activityPage, setActivityPage] = useState(1);
+  const [activityTab, setActivityTab] = useState<"comments" | "history">(
+    "comments",
+  );
   const comments = useResource<Page<Comment>>(
     `/tasks/${id}/comments?page=${commentPage}&page_size=10`,
     refresh,
@@ -705,26 +917,7 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
   }
   if (loading) return <Loading />;
   if (!task) return <ErrorBox error={loadError} />;
-  const available =
-    user.role === "developer"
-      ? task.status === "Pending"
-        ? ["In Progress"]
-        : task.status === "In Progress"
-          ? ["In Review", "Pending"]
-          : []
-      : user.role === "manager"
-        ? task.status === "In Review"
-          ? ["Completed", "In Progress"]
-          : task.status === "Completed"
-            ? ["In Progress"]
-            : []
-        : [];
-  const actionLabels: Record<string, string> = {
-    "In Progress": user.role === "manager" ? "Request changes" : "Start work",
-    "In Review": "Submit for review",
-    Completed: "Approve task",
-    Pending: "Move to pending",
-  };
+  const available = taskTransitions(user.role, task.status);
   return (
     <>
       <Link href="/workspace/tasks" className="back-link">
@@ -772,69 +965,124 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                   disabled={busy}
                   onClick={() => changeStatus(status)}
                 >
-                  {actionLabels[status]}
+                  {taskStatusLabel(user.role, status)}
                 </button>
               ))}
             </div>
           </section>
-          <section className="panel detail-panel">
-            <h2>Comments</h2>
-            <p className="muted">
-              Share updates and keep the conversation moving.
-            </p>
-            <ErrorBox error={comments.error} />
-            {comments.loading ? (
-              <Loading />
-            ) : comments.data?.items.length ? (
-              <div className="comment-list">
-                {comments.data.items.map((item) => (
-                  <article key={item.id} className="comment">
-                    <Avatar name={item.author_name} />
-                    <div>
-                      <strong>{item.author_name}</strong>
-                      <span className="comment-date">
-                        {new Date(item.created_at).toLocaleString()}
-                      </span>
-                      <p>{item.body}</p>
-                    </div>
-                  </article>
-                ))}
-                {comments.data.total > 10 && (
-                  <Pagination
-                    page={commentPage}
-                    total={comments.data.total}
-                    size={10}
-                    onChange={setCommentPage}
-                  />
-                )}
+          <section className="panel detail-panel activity-panel">
+            <div className="activity-heading">
+              <h2>Activity</h2>
+              <div
+                className="view-switcher"
+                role="group"
+                aria-label="Task activity view"
+              >
+                <button
+                  className={activityTab === "comments" ? "selected" : ""}
+                  aria-pressed={activityTab === "comments"}
+                  onClick={() => setActivityTab("comments")}
+                >
+                  Comments {comments.data ? `(${comments.data.total})` : ""}
+                </button>
+                <button
+                  className={activityTab === "history" ? "selected" : ""}
+                  aria-pressed={activityTab === "history"}
+                  onClick={() => setActivityTab("history")}
+                >
+                  History {activity.data ? `(${activity.data.total})` : ""}
+                </button>
               </div>
+            </div>
+            {activityTab === "comments" ? (
+              <>
+                <ErrorBox error={comments.error} />
+                {comments.loading ? (
+                  <Loading />
+                ) : comments.data?.items.length ? (
+                  <div className="comment-list">
+                    {comments.data.items.map((item) => (
+                      <article key={item.id} className="comment">
+                        <Avatar name={item.author_name} />
+                        <div>
+                          <strong>{item.author_name}</strong>
+                          <span className="comment-date">
+                            {new Date(item.created_at).toLocaleString()}
+                          </span>
+                          <p>{item.body}</p>
+                        </div>
+                      </article>
+                    ))}
+                    {comments.data.total > 10 && (
+                      <Pagination
+                        page={commentPage}
+                        total={comments.data.total}
+                        size={10}
+                        onChange={setCommentPage}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <p className="empty-inline">
+                    No comments yet. Start a conversation.
+                  </p>
+                )}
+                {user.role !== "admin" && (
+                  <form className="form-stack" onSubmit={addComment}>
+                    <label>
+                      Write a comment
+                      <textarea
+                        value={comment}
+                        onChange={(event) => setComment(event.target.value)}
+                        required
+                        maxLength={3000}
+                        rows={3}
+                        placeholder="Share a progress update…"
+                      />
+                    </label>
+                    <div className="align-right">
+                      <button
+                        className="primary"
+                        disabled={busy || !comment.trim()}
+                      >
+                        Post comment
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
             ) : (
-              <p className="empty-inline">
-                No comments yet. Start a conversation.
-              </p>
-            )}
-            {user.role !== "admin" && (
-              <form className="form-stack" onSubmit={addComment}>
-                <label>
-                  Write a comment
-                  <textarea
-                    value={comment}
-                    onChange={(event) => setComment(event.target.value)}
-                    required
-                    maxLength={3000}
-                    rows={3}
-                    placeholder="Share a progress update…"
-                  />
-                </label>
-                <div className="align-right">
-                  <button
-                    className="primary"
-                    disabled={busy || !comment.trim()}
-                  >
-                    Post comment
-                  </button>
-                </div>
-              </form>
+              <>
+                <ErrorBox error={activity.error} />
+                {activity.loading ? (
+                  <Loading />
+                ) : activity.data?.items.length ? (
+                  <div className="timeline">
+                    {activity.data.items.map((item) => (
+                      <div className="timeline-item" key={item.id}>
+                        <span className="timeline-dot" />
+                        <div>
+                          <strong>{item.actor_name}</strong>
+                          <p>{item.detail}</p>
+                          <small>
+                            {new Date(item.created_at).toLocaleString()}
+                          </small>
+                        </div>
+                      </div>
+                    ))}
+                    {activity.data.total > 10 && (
+                      <Pagination
+                        page={activityPage}
+                        total={activity.data.total}
+                        size={10}
+                        onChange={setActivityPage}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <p className="empty-inline">No activity recorded yet.</p>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -886,38 +1134,6 @@ export function TaskDetail({ id, user }: { id: string; user: User }) {
                 <strong>{dateLabel(task.updated_at)}</strong>
               </div>
             </div>
-          </section>
-          <section className="panel detail-panel">
-            <h2>Activity history</h2>
-            <ErrorBox error={activity.error} />
-            {activity.loading ? (
-              <Loading />
-            ) : activity.data?.items.length ? (
-              <div className="timeline">
-                {activity.data.items.map((item) => (
-                  <div className="timeline-item" key={item.id}>
-                    <span className="timeline-dot" />
-                    <div>
-                      <strong>{item.actor_name}</strong>
-                      <p>{item.detail}</p>
-                      <small>
-                        {new Date(item.created_at).toLocaleString()}
-                      </small>
-                    </div>
-                  </div>
-                ))}
-                {activity.data.total > 10 && (
-                  <Pagination
-                    page={activityPage}
-                    total={activity.data.total}
-                    size={10}
-                    onChange={setActivityPage}
-                  />
-                )}
-              </div>
-            ) : (
-              <p className="muted">No activity recorded yet.</p>
-            )}
           </section>
         </aside>
       </div>
