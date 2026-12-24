@@ -16,14 +16,12 @@ from .database import connect, get_db, insert, transaction
 from .email_delivery import SMTPSettings, run_mail_worker
 from .mutations import user_fields
 from .routers import analytics, auth, collaboration, projects, tasks, users
-from .security import (
-    secret,
-)
+from .security import RateLimiter, rate_limit_settings, validate_security_settings
 
 
 @asynccontextmanager
 async def lifespan(app):
-    secret()
+    validate_security_settings()
     smtp = SMTPSettings.from_env()
     db = connect()
     worker = None
@@ -88,6 +86,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
+rate_limit_requests, rate_limit_window = rate_limit_settings()
+rate_limiter = RateLimiter(rate_limit_requests, rate_limit_window)
 
 
 @app.middleware("http")
@@ -100,7 +100,29 @@ async def validate_browser_origin(request: Request, call_next):
         and origin != str(request.base_url).rstrip("/")
     ):
         return JSONResponse({"detail": "Untrusted request origin"}, status_code=403)
-    return await call_next(request)
+
+    allowed, remaining, retry_after = rate_limiter.check(
+        request.client.host if request.client else "unknown"
+    )
+    if not allowed:
+        response = JSONResponse(
+            {"detail": "Too many requests. Please retry later."},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    else:
+        response = await call_next(request)
+
+    response.headers["Content-Security-Policy"] = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["X-RateLimit-Limit"] = str(rate_limit_requests)
+    response.headers["X-RateLimit-Remaining"] = str(remaining)
+    response.headers["X-RateLimit-Reset"] = str(retry_after)
+    return response
 
 
 @app.exception_handler(RequestValidationError)

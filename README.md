@@ -7,7 +7,7 @@ TaskFlow is a project and team management platform for administrators, project m
 | Frontend | Next.js App Router, React, TypeScript, responsive CSS |
 | Backend | FastAPI, Pydantic, REST and OpenAPI |
 | Database | MongoDB Atlas or a local replica set, using PyMongo |
-| Authentication | JWT, HTTP-only session cookie, Argon2 password hashes |
+| Authentication | HS256 JWTs, AES-GCM-encrypted HTTP-only session cookies, Argon2 password hashes |
 
 ## Project structure
 
@@ -51,7 +51,11 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 On Windows, the virtual environment Python is `Backend\.venv\Scripts\python.exe`. In Git Bash, activate it with `source Backend/.venv/Scripts/activate`.
 
-Set the generated `JWT_SECRET` in `Backend/.env`. To create a first administrator for an empty database, set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD`. The API creates the account on startup when no administrator exists. Set `COOKIE_SECURE=true` for HTTPS deployments and configure `FRONTEND_ORIGINS` for their exact origins.
+Set the generated `JWT_SECRET` in `Backend/.env`. To create a first administrator for an empty database, set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD`. The API creates the account on startup when no administrator exists. Keep `COOKIE_SECURE=true` for HTTPS deployments. For local development over plain HTTP only, set it to `false`; the setting defaults to `true` and invalid values prevent startup. Configure `FRONTEND_ORIGINS` for the exact origins you use.
+
+The browser cookie contains an AES-GCM-encrypted JWT. Its encryption key is derived from `JWT_SECRET`; the bearer `access_token` response remains a signed JWT for API compatibility. `COOKIE_NAME`, `TOKEN_MINUTES`, and `TOKEN_ISSUER` in `Backend/.env` configure the cookie name, session length in minutes, and JWT issuer. Their defaults preserve the existing values. Invalid settings prevent startup. This encrypted-cookie format invalidates cookies from earlier versions, so users must sign in again after upgrading. Changing `JWT_SECRET` also invalidates existing cookies and JWTs.
+
+API responses use security headers and a per-client fixed-window rate limit. Configure `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` in `Backend/.env`; the defaults are 100 requests per 60 seconds. The frontend adds a CSP and frame, MIME, referrer, and permissions restrictions in `Frontend/next.config.ts`.
 
 Run schema provisioning from the Backend directory with a MongoDB identity that can create collections and indexes and update validators:
 
@@ -61,7 +65,7 @@ python -m app.database
 cd ..
 ```
 
-For deployment, provision using a setup identity and use a database-scoped application identity for normal requests. Schema and index decisions are described in the [MongoDB database design](docs/database-schema.md).
+For deployment, provision using a setup identity and use a database-scoped application identity for normal requests.
 
 ### 3. Run both applications
 
@@ -129,7 +133,6 @@ In PowerShell, set `$env:TEST_MONGODB_URI` before running Pytest.
 
 ## Assessment artifacts
 
-- [Database design](docs/database-schema.md), [assessment checklist](docs/assessment-checklist.md), and [OpenAPI JSON](docs/openapi.json)
-- [Backend test results](docs/backend-test-results.txt), [frontend lint results](docs/frontend-lint-results.txt), and [frontend build results](docs/frontend-build-results.txt)
-- [Browser verification](docs/browser-verification.md), [screenshots](docs/screenshots/), and [demonstration video](docs/taskflow-demo.mp4)
+- [Backend OpenAPI JSON](Backend/doc/openapi.json) and [backend test results](Backend/doc/backend-test-results.txt)
+- [Frontend lint results](Frontend/doc/frontend-lint-results.txt), [frontend build results](Frontend/doc/frontend-build-results.txt), [screenshots](docs/screenshots/), and [demonstration video](docs/taskflow-demo.mp4)
 - [TaskFlow GitHub repository](https://github.com/manyamohanan57/taskflow-project-management)

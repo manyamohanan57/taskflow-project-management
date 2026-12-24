@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from app.database import connect, initialize_database
 from app.main import app
+from app.security import decrypt_cookie
 from fastapi.testclient import TestClient
 
 
@@ -19,6 +20,7 @@ def client(monkeypatch):
     monkeypatch.setenv("MONGODB_URI", uri)
     monkeypatch.setenv("MONGODB_DATABASE", name)
     monkeypatch.setenv("JWT_SECRET", "test-only-signing-key-0123456789-abcdefgh")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setenv("ADMIN_PASSWORD", "Password123!")
     monkeypatch.setenv("SMTP_HOST", "")
@@ -322,6 +324,23 @@ def test_manager_scope_and_cookie_logout(client, workspace):
     assert client.get("/api/auth/me").status_code == 200
     assert client.post("/api/auth/logout").status_code == 200
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_login_marks_cookie_secure_when_configured(client, monkeypatch):
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    response = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    )
+
+    assert response.status_code == 200
+    set_cookie = response.headers["set-cookie"]
+    cookie = set_cookie.lower()
+    assert "httponly" in cookie
+    assert "secure" in cookie
+    assert "samesite=strict" in cookie
+    cookie_value = set_cookie.split(";", 1)[0].split("=", 1)[1]
+    assert decrypt_cookie(cookie_value) == response.json()["access_token"]
 
 
 def test_mongo_project_delete_cascades_to_task_history(client, workspace):

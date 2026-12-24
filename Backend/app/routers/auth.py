@@ -1,5 +1,3 @@
-import os
-
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pymongo.database import Database
@@ -13,14 +11,17 @@ from ..queries import (
     output,
 )
 from ..security import (
-    COOKIE_NAME,
     DUMMY_PASSWORD_HASH,
-    TOKEN_MINUTES,
     bearer,
+    cookie_name,
     current_user,
+    decrypt_cookie,
     decode_session,
+    encrypt_cookie,
     new_session,
     passwords,
+    secure_cookies,
+    token_minutes,
     unauthorized,
 )
 
@@ -71,12 +72,12 @@ def login(
     user = transaction(db, start_session)
     response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
-        COOKIE_NAME,
-        token,
+        cookie_name(),
+        encrypt_cookie(token),
         httponly=True,
-        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        secure=secure_cookies(),
         samesite="strict",
-        max_age=TOKEN_MINUTES * 60,
+        max_age=token_minutes() * 60,
     )
     return {
         "access_token": token,
@@ -92,19 +93,19 @@ def logout(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Database = Depends(get_db),
 ):
-    tokens = {request.cookies.get(COOKIE_NAME)}
+    tokens = {decrypt_cookie(request.cookies.get(cookie_name()))}
     if credentials:
         tokens.add(credentials.credentials)
-    for token in tokens:
+    for token in tokens - {None}:
         session = decode_session(token)
         if session is not None:
             db.auth_sessions.delete_one(session)
     response.headers["Cache-Control"] = "no-store"
     response.delete_cookie(
-        COOKIE_NAME,
+        cookie_name(),
         httponly=True,
         samesite="strict",
-        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        secure=secure_cookies(),
     )
     return {"message": "Signed out"}
 
