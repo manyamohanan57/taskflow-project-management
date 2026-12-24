@@ -54,7 +54,18 @@ export type Dashboard = {
   overdue: number;
   completion_percentage: number;
   priorities: Record<string, number>;
-  team: { name: string; total: number; completed: number }[];
+  user_counts: (Record<Role, number> & { total: number }) | null;
+  team: {
+    id: number;
+    name: string;
+    total: number;
+    pending: number;
+    in_progress: number;
+    in_review: number;
+    completed: number;
+    overdue: number;
+    completion_percentage: number;
+  }[];
   recent_tasks: Task[];
 };
 export type Comment = {

@@ -1,7 +1,17 @@
 from datetime import date, datetime
 from typing import Literal
+from unicodedata import category
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+from .models import PHONE_PATTERN
 
 Role = Literal["admin", "manager", "developer"]
 Priority = Literal["Low", "Medium", "High", "Critical"]
@@ -13,10 +23,28 @@ class Input(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
 
-class Registration(Input):
+class AccountInput(Input):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+
+
+class Registration(AccountInput):
+    phone: str | None = Field(default=None, pattern=PHONE_PATTERN)
+    password: str = Field(min_length=5, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def require_strong_password(cls, password: str) -> str:
+        if not (
+            any(char.isupper() for char in password)
+            and any("0" <= char <= "9" for char in password)
+            and any(category(char)[0] in "PS" for char in password)
+        ):
+            raise ValueError(
+                "Use an uppercase letter, a number, and a special character"
+            )
+        return password
 
 
 class Login(Input):
@@ -24,7 +52,7 @@ class Login(Input):
     password: str = Field(min_length=1, max_length=128)
 
 
-class UserCreate(Registration):
+class UserCreate(AccountInput):
     role: Role = "developer"
 
 
@@ -136,6 +164,25 @@ class Page[T](BaseModel):
     page_size: int
 
 
+class TeamPerformance(BaseModel):
+    id: int
+    name: str
+    total: int
+    pending: int
+    in_progress: int
+    in_review: int
+    completed: int
+    overdue: int
+    completion_percentage: float
+
+
+class UserCounts(BaseModel):
+    total: int
+    admin: int
+    manager: int
+    developer: int
+
+
 class DashboardOut(BaseModel):
     total_projects: int
     total_tasks: int
@@ -146,5 +193,6 @@ class DashboardOut(BaseModel):
     overdue: int
     completion_percentage: float
     priorities: dict[str, int]
-    team: list[dict[str, str | int]]
+    team: list[TeamPerformance]
+    user_counts: UserCounts | None = None
     recent_tasks: list[TaskOut]

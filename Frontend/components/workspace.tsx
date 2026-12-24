@@ -37,6 +37,7 @@ export function Workspace({
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState("");
   const [mobile, setMobile] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     api<User>("/auth/me", "GET", undefined, controller.signal)
@@ -50,12 +51,16 @@ export function Workspace({
     return () => controller.abort();
   }, [router]);
   async function logout() {
+    setSigningOut(true);
+    setError("");
     try {
       await api("/auth/logout", "POST");
       router.replace("/login");
       router.refresh();
     } catch (err) {
       setError(message(err));
+    } finally {
+      setSigningOut(false);
     }
   }
   if (!user)
@@ -146,6 +151,7 @@ export function Workspace({
             </div>
             <button
               onClick={logout}
+              disabled={signingOut}
               className="icon-button"
               aria-label="Sign out"
               title="Sign out"

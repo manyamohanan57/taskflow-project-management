@@ -12,6 +12,7 @@ import {
   PencilLine,
   Timer,
   TrendingUp,
+  Users,
 } from "lucide-react";
 import {
   type Dashboard,
@@ -238,6 +239,31 @@ export function DashboardView({ user }: { user: User }) {
       caption: "Tasks past their due date",
     },
   ];
+  if (data.user_counts) {
+    cards.push(
+      {
+        label: "Total users",
+        value: data.user_counts.total,
+        Icon: Users,
+        color: "purple",
+        caption: `${data.user_counts.admin} administrator${data.user_counts.admin === 1 ? "" : "s"}`,
+      },
+      {
+        label: "Project managers",
+        value: data.user_counts.manager,
+        Icon: Users,
+        color: "blue",
+        caption: "Registered manager accounts",
+      },
+      {
+        label: "Developers",
+        value: data.user_counts.developer,
+        Icon: Users,
+        color: "green",
+        caption: "Registered developer accounts",
+      },
+    );
+  }
   return (
     <>
       <Heading
@@ -361,8 +387,8 @@ export function DashboardView({ user }: { user: User }) {
           </div>
           {data.team.length ? (
             <div className="team-list">
-              {data.team.map((member, index) => (
-                <div key={`${member.name}-${index}`} className="team-row">
+              {data.team.map((member) => (
+                <div key={member.id} className="team-row">
                   <div className="person">
                     <Avatar name={member.name} />
                     <strong>{member.name}</strong>
@@ -370,12 +396,16 @@ export function DashboardView({ user }: { user: User }) {
                   <div className="progress">
                     <span
                       style={{
-                        width: `${member.total ? (member.completed / member.total) * 100 : 0}%`,
+                        width: `${member.completion_percentage}%`,
                       }}
                     />
                   </div>
                   <span>
-                    {member.completed}/{member.total} completed
+                    {member.completed}/{member.total} completed ({member.completion_percentage}%)
+                    <small className="team-status-breakdown">
+                      {member.pending} pending · {member.in_progress} in progress ·{" "}
+                      {member.in_review} in review · {member.overdue} overdue
+                    </small>
                   </span>
                 </div>
               ))}

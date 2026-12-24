@@ -1,18 +1,11 @@
 services:
   database:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: taskflow
-      POSTGRES_USER: taskflow
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your shell}
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "taskflow", "--bind_ip_all"]
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:27017:27017"
     volumes:
-      - taskflow_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U taskflow"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+      - taskflow-mongodb:/data/db
+
 volumes:
-  taskflow_data:
+  taskflow-mongodb:

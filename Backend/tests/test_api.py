@@ -1,25 +1,35 @@
 import os
 from datetime import date, timedelta
-
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["JWT_SECRET"] = "test-only-signing-key-0123456789-abcdefgh"
-os.environ["ADMIN_EMAIL"] = "admin@example.com"
-os.environ["ADMIN_PASSWORD"] = "Password123!"
+from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
-from app.database import Base, engine
+from app.database import connect, initialize_database
 from app.main import app
-from sqlalchemy import text
+from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def client():
-    Base.metadata.drop_all(engine)
-    with engine.begin() as connection:
-        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
-    with TestClient(app) as client:
-        yield client
+def client(monkeypatch):
+    uri = os.getenv("TEST_MONGODB_URI")
+    if not uri:
+        pytest.fail(
+            "Set TEST_MONGODB_URI to a dedicated MongoDB replica set before running API tests"
+        )
+    name = f"taskflow_test_{uuid4().hex}"
+    monkeypatch.setenv("MONGODB_URI", uri)
+    monkeypatch.setenv("MONGODB_DATABASE", name)
+    monkeypatch.setenv("JWT_SECRET", "test-only-signing-key-0123456789-abcdefgh")
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", "Password123!")
+    monkeypatch.setenv("SMTP_HOST", "")
+    db = connect(uri, name)
+    try:
+        initialize_database(db)
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        db.client.drop_database(name)
+        db.client.close()
 
 
 def login(client, email="admin@example.com"):
@@ -119,7 +129,7 @@ def test_authentication_registration_and_duplicate(client):
 
 
 def test_project_crud_and_scope(client, workspace):
-    admin, manager, developer, outsider, data, project, _, _ = workspace
+    admin, manager, _, outsider, data, project, _, _ = workspace
     assert client.get("/api/projects", headers=manager).json()["total"] == 1
     assert client.get(f"/api/projects/{project}", headers=outsider).status_code == 404
     assert (
@@ -312,3 +322,212 @@ def test_manager_scope_and_cookie_logout(client, workspace):
     assert client.get("/api/auth/me").status_code == 200
     assert client.post("/api/auth/logout").status_code == 200
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_mongo_project_delete_cascades_to_task_history(client, workspace):
+    admin, manager, developer, _, _, project, data, _ = workspace
+    task = create_task(client, manager, data)
+    assert (
+        client.post(
+            f"/api/tasks/{task}/comments",
+            headers=developer,
+            json={"body": "Progress recorded"},
+        ).status_code
+        == 201
+    )
+
+    db = client.app.state.db
+    assert db.comments.count_documents({"task_id": task}) == 1
+    assert db.activity_logs.count_documents({"task_id": task}) == 2
+    assert client.delete(f"/api/projects/{project}", headers=admin).status_code == 204
+    assert db.tasks.count_documents({"project_id": project}) == 0
+    assert db.comments.count_documents({"task_id": task}) == 0
+    assert db.activity_logs.count_documents({"task_id": task}) == 0
+
+
+def test_admin_filters_accounts_by_status_and_role(client, workspace):
+    admin, _, developer, _, _, _, _, outsider = workspace
+    response = client.patch(
+        f"/api/users/{outsider}",
+        headers=admin,
+        json={"name": "Outsider", "role": "developer", "active": False},
+    )
+    assert response.status_code == 200
+
+    inactive = client.get("/api/users?role=developer&active=false", headers=admin)
+    assert [account["id"] for account in inactive.json()["items"]] == [outsider]
+    active = client.get("/api/users?role=developer&active=true", headers=admin)
+    assert active.json()["total"] == 1
+    assert client.get("/api/users?active=false", headers=developer).status_code == 403
+    assert client.get("/api/users?active=invalid", headers=admin).status_code == 422
+
+
+def test_assignee_filter_and_dashboard_respect_role_scope(client, workspace):
+    admin, manager, developer, _, _, _, data, _ = workspace
+    task = create_task(client, manager, data)
+    assignee_id = data["assignee_id"]
+    response = client.get(f"/api/tasks?assignee_id={assignee_id}", headers=admin)
+    assert [item["id"] for item in response.json()["items"]] == [task]
+
+    outsider = user(client, admin, "Unassigned", "developer")
+    outsider_auth = login(client, "unassigned@example.com")
+    assert (
+        client.get(
+            f"/api/tasks?assignee_id={assignee_id}", headers=outsider_auth
+        ).json()["total"]
+        == 0
+    )
+    assert (
+        client.get(f"/api/tasks?assignee_id={outsider}", headers=developer).json()[
+            "total"
+        ]
+        == 0
+    )
+
+    summary = client.get("/api/dashboard", headers=admin).json()
+    assert summary["user_counts"] == {
+        "total": 5,
+        "admin": 1,
+        "manager": 1,
+        "developer": 3,
+    }
+    assert summary["team"] == [
+        {
+            "id": assignee_id,
+            "name": "Developer",
+            "total": 1,
+            "pending": 1,
+            "in_progress": 0,
+            "in_review": 0,
+            "completed": 0,
+            "overdue": 1,
+            "completion_percentage": 0.0,
+        }
+    ]
+    assert client.get("/api/dashboard", headers=manager).json()["user_counts"] is None
+    assert client.get("/api/dashboard", headers=developer).json()["user_counts"] is None
+
+
+def test_logout_revokes_the_bearer_token_and_leaves_other_sessions_valid(client):
+    credentials = {"email": "admin@example.com", "password": "Password123!"}
+    first = client.post("/api/auth/login", json=credentials).json()["access_token"]
+    second = client.post("/api/auth/login", json=credentials).json()["access_token"]
+    first_headers = {"Authorization": f"Bearer {first}"}
+    second_headers = {"Authorization": f"Bearer {second}"}
+
+    assert client.get("/api/auth/me", headers=first_headers).status_code == 200
+    response = client.post("/api/auth/logout")
+    assert response.status_code == 200
+    assert "Max-Age=0" in response.headers["set-cookie"]
+    assert client.get("/api/auth/me", headers=second_headers).status_code == 401
+    assert client.get("/api/auth/me", headers=first_headers).status_code == 200
+    assert client.post("/api/auth/logout", headers=first_headers).status_code == 200
+    assert client.get("/api/auth/me", headers=first_headers).status_code == 401
+
+
+def test_sign_in_queues_and_delivers_email_to_registered_address(client, monkeypatch):
+    from email import policy
+    from email.parser import BytesParser
+    from queue import Queue
+    from socketserver import StreamRequestHandler, TCPServer
+    from threading import Thread
+
+    from app.email_delivery import SMTPSettings, deliver_next
+
+    received = Queue()
+
+    class MailSink(StreamRequestHandler):
+        def handle(self):
+            self.wfile.write(b"220 local TaskFlow mail test\r\n")
+            for line in self.rfile:
+                command = line.upper()
+                if command.startswith(b"DATA"):
+                    self.wfile.write(b"354 Send message\r\n")
+                    data = bytearray()
+                    for part in self.rfile:
+                        if part == b".\r\n":
+                            break
+                        data.extend(part)
+                    received.put(BytesParser(policy=policy.default).parsebytes(data))
+                    self.wfile.write(b"250 Accepted\r\n")
+                elif command.startswith(b"QUIT"):
+                    self.wfile.write(b"221 Goodbye\r\n")
+                    break
+                else:
+                    self.wfile.write(b"250 OK\r\n")
+
+    monkeypatch.setattr(client.app.state, "sign_in_mail_enabled", True)
+    db = client.app.state.db
+    credentials = {"email": "owner@example.com", "password": "OwnerPassword123!"}
+    assert (
+        client.post(
+            "/api/auth/register", json=credentials | {"name": "Mail Owner"}
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/auth/login", json=credentials | {"password": "incorrect"}
+        ).status_code
+        == 401
+    )
+    assert db.sign_in_emails.count_documents({}) == 0
+
+    response = client.post("/api/auth/login", json=credentials)
+    assert response.status_code == 200
+    assert response.json()["user"]["role"] == "developer"
+    assert db.sign_in_emails.count_documents({"recipient": credentials["email"]}) == 1
+
+    with TCPServer(("127.0.0.1", 0), MailSink) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            settings = SMTPSettings(
+                "127.0.0.1",
+                server.server_address[1],
+                "local",
+                "taskflow@example.com",
+                "",
+                "",
+            )
+            assert deliver_next(db, settings)
+            message = received.get(timeout=3)
+        finally:
+            server.shutdown()
+            thread.join()
+
+    assert message["To"] == credentials["email"]
+    assert message["Subject"] == "Successful sign-in to TaskFlow"
+    assert "successfully signed in" in message.get_content()
+    assert credentials["password"] not in message.get_content()
+    assert db.sign_in_emails.count_documents({}) == 0
+
+
+def test_signup_saves_private_international_phone_and_validates_password(client):
+    account = {
+        "name": "John Doe",
+        "email": "john.doe@example.com",
+        "phone": "+919876543210",
+        "password": "Abc7!",
+    }
+    for invalid in (
+        {"password": "Ab7!"},
+        {"password": "lowercase7!!"},
+        {"password": "LongPassword!"},
+        {"password": "LongPassword7"},
+        {"phone": "9876543210"},
+    ):
+        rejected = client.post("/api/auth/register", json=account | invalid)
+        assert rejected.status_code == 422, rejected.text
+
+    response = client.post("/api/auth/register", json=account)
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == "John Doe"
+    assert response.json()["role"] == "developer"
+    assert "phone" not in response.json()
+    saved = client.app.state.db.users.find_one({"email": account["email"]})
+    assert saved["phone"] == account["phone"]
+    credentials = {"email": account["email"], "password": account["password"]}
+    login_response = client.post("/api/auth/login", json=credentials)
+    assert login_response.status_code == 200
+    assert "phone" not in login_response.json()["user"]

@@ -98,6 +98,7 @@ function SelectFilter({
 export function UsersView() {
   const [search, setSearch] = useState("");
   const [role, setRole] = useState("");
+  const [active, setActive] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState<User | "new" | null>(null);
@@ -108,6 +109,7 @@ export function UsersView() {
     page_size: "10",
   });
   if (role) query.set("role", role);
+  if (active) query.set("active", active);
   const { data, loading, error } = useResource<Page<User>>(
     `/users?${query}`,
     refresh,
@@ -148,6 +150,18 @@ export function UsersView() {
                 {label}
               </option>
             ))}
+          </select>
+          <select
+            aria-label="Account status"
+            value={active}
+            onChange={(event) => {
+              setActive(event.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All account statuses</option>
+            <option value="true">Active</option>
+            <option value="false">Inactive</option>
           </select>
         </div>
         <ErrorBox error={error} />
@@ -370,6 +384,7 @@ export function ProjectDetail({ user, id }: { user: User; id: string }) {
   const [editing, setEditing] = useState(false);
   const [newTask, setNewTask] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const {
     data: project,
     loading,
@@ -420,6 +435,7 @@ export function ProjectDetail({ user, id }: { user: User; id: string }) {
         }
       />
       <ErrorBox error={error} />
+      <Success text={notice} />
       <div className="detail-grid">
         <section className="panel detail-panel">
           <h2>Project overview</h2>
@@ -509,6 +525,7 @@ export function ProjectDetail({ user, id }: { user: User; id: string }) {
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
+            setNotice("Project updated successfully.");
             setRefresh((value) => value + 1);
           }}
         />
@@ -618,6 +635,7 @@ export function TasksView({ user }: { user: User }) {
   const [sort, setSort] = useState("due_asc");
   const [overdue, setOverdue] = useState(false);
   const [project, setProject] = useState("");
+  const [assignee, setAssignee] = useState("");
   const [view, setView] = useState<"list" | "board">("list");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
@@ -631,6 +649,13 @@ export function TasksView({ user }: { user: User }) {
     0,
     fetchAllPages<Project>,
   );
+  const developers = Array.from(
+    new Map(
+      projects.data?.items.flatMap((item) =>
+        item.developers.map((developer) => [developer.id, developer] as const),
+      ),
+    ).values(),
+  ).sort((first, second) => first.name.localeCompare(second.name) || first.id - second.id);
   const query = new URLSearchParams({
     search,
     sort,
@@ -639,6 +664,7 @@ export function TasksView({ user }: { user: User }) {
   if (status) query.set("status", status);
   if (priority) query.set("priority", priority);
   if (project) query.set("project_id", project);
+  if (assignee) query.set("assignee_id", assignee);
   if (view === "list") {
     query.set("page", String(page));
     query.set("page_size", "10");
@@ -674,12 +700,13 @@ export function TasksView({ user }: { user: User }) {
     setStatus("");
     setPriority("");
     setProject("");
+    setAssignee("");
     setOverdue(false);
     setSort("due_asc");
     setPage(1);
   }
   const hasFilters = Boolean(
-    search || project || status || priority || overdue || sort !== "due_asc",
+    search || project || assignee || status || priority || overdue || sort !== "due_asc",
   );
   return (
     <>
@@ -751,6 +778,23 @@ export function TasksView({ user }: { user: User }) {
               </option>
             ))}
           </select>
+          {user.role !== "developer" && (
+            <select
+              aria-label="Filter by developer"
+              value={assignee}
+              onChange={(event) => {
+                setAssignee(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">All developers</option>
+              {developers.map((developer) => (
+                <option key={developer.id} value={developer.id}>
+                  {developer.name}
+                </option>
+              ))}
+            </select>
+          )}
           <SelectFilter
             label="All statuses"
             options={statuses}

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ ! -f Backend/.env ]]; then
-  echo 'Copy Backend/.env.example to Backend/.env and configure PostgreSQL, JWT and the admin account.' >&2
+  echo 'Copy Backend/.env.example to Backend/.env and configure MongoDB, JWT and the admin account.' >&2
   exit 1
 fi
 if [[ ! -f Frontend/package.json || ! -d Frontend/node_modules ]]; then

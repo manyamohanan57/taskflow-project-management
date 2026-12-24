@@ -1,39 +1,41 @@
 # TaskFlow
 
-TaskFlow is a full-stack project and team management platform for administrators, project managers and developers. It supports project membership, task assignments and reviews, collaboration, activity history, and database-backed dashboards. The task workspace provides a project-filtered list and a status board, with role-appropriate task updates and a separate comments/history view.
-
-## Architecture
+TaskFlow is a project and team management platform for administrators, project managers and developers. It supports project membership, task assignments and reviews, comments, activity history, and database-backed dashboards.
 
 | Layer | Technology |
 | --- | --- |
-| Web application | Next.js App Router, React, TypeScript, responsive CSS, Lucide icons |
-| API | FastAPI, Pydantic, REST, Swagger/OpenAPI |
-| Persistence | PostgreSQL, SQLAlchemy 2 |
-| Authentication | HS256 JWT, HTTP-only session cookie, Argon2 password hashes |
-| Tests | Pytest and FastAPI TestClient |
+| Frontend | Next.js App Router, React, TypeScript, responsive CSS |
+| Backend | FastAPI, Pydantic, REST and OpenAPI |
+| Database | MongoDB Atlas or a local replica set, using PyMongo |
+| Authentication | JWT, HTTP-only session cookie, Argon2 password hashes |
 
-## Prerequisites
+## Project structure
 
-- Python 3.12 or newer (the supplied dependency versions were installed using Python 3.14).
-- Node.js 22 or newer and npm.
-- PostgreSQL 17 or a compatible supported PostgreSQL version.
-- Bash on Linux, macOS, WSL or Git Bash on Windows.
-- Ports 3000 (frontend), 8000 (API), and 5432 (PostgreSQL) available.
+- `Frontend/app/` contains Next.js App Router pages and layouts. Shared interface components and API types live in `Frontend/components/` and `Frontend/lib/`.
+- `Backend/app/main.py` configures FastAPI, lifecycle hooks and error handlers. Feature routers in `Backend/app/routers/` own the authentication, users, projects, tasks, collaboration and analytics endpoints.
+- Shared backend validation, access scopes and MongoDB operations live in `schemas.py`, `security.py`, `queries.py`, `mutations.py` and `database.py`.
+- `Backend/tests/` verifies the API against isolated MongoDB databases. The published API routes remain under `/api`.
+
+Administrators can filter team members by active status and tasks by developer. The Admin dashboard includes registered account totals by role and per-developer task breakdowns.
 
 ## Local setup
 
-### 1. Prepare the database
+Use Python 3.12 or newer, Node.js 22 or newer, and Bash (Git Bash on Windows). Frontend and API ports default to 3000 and 8000.
 
-Create a PostgreSQL database named `taskflow` and a restricted login role named `taskflow` that owns the database. For a local PostgreSQL installation, execute the following in psql as a database administrator, replacing the password.
+### 1. Configure MongoDB
 
-```sql
-CREATE ROLE taskflow LOGIN PASSWORD 'change-me';
-CREATE DATABASE taskflow OWNER taskflow;
+For Atlas, create a database user and allow the application host to connect in the Atlas network settings. Copy the SRV URI into `MONGODB_URI` in `Backend/.env` and set `MONGODB_DATABASE=taskflow`. URL-encode special characters in the credential components. Keep the URI in local or deployment secrets.
+
+For a disposable local database, start the included loopback-only development replica set:
+
+```bash
+docker compose up -d database
+docker compose exec database mongosh --quiet --eval 'rs.initiate({_id:"taskflow",members:[{_id:0,host:"127.0.0.1:27017"}]})'
 ```
 
-Alternatively, with Docker running, set `POSTGRES_PASSWORD` in your shell and run `docker compose up -d database`. Use the same password in the database URL, URL-encoding special characters.
+Run the replica-set initialization once. Wait for it to elect a primary before provisioning the schema. The environment example points to this local replica set. Use Atlas or an authenticated MongoDB deployment for shared environments.
 
-### 2. Configure the application
+### 2. Install dependencies and provision the schema
 
 From the repository root:
 
@@ -44,14 +46,22 @@ python -m venv Backend/.venv
 source Backend/.venv/bin/activate
 python -m pip install -r Backend/requirements.txt
 python -c "import secrets; print(secrets.token_hex(32))"
-cd Frontend && npm ci && cd ..
+(cd Frontend && npm ci)
 ```
 
-On Windows PowerShell activate the environment with `Backend\.venv\Scripts\Activate.ps1`, or execute `Backend\.venv\Scripts\python.exe -m pip install -r Backend\requirements.txt` directly. Copy the env files using `Copy-Item`.
+On Windows, the virtual environment Python is `Backend\.venv\Scripts\python.exe`. In Git Bash, activate it with `source Backend/.venv/Scripts/activate`.
 
-Edit `Backend/.env` and configure `DATABASE_URL`, `JWT_SECRET` (use the generated value), `ADMIN_EMAIL`, and `ADMIN_PASSWORD`. The initial administrator is created on the first API startup when no administrator exists. `FRONTEND_ORIGINS` contains the allowed browser origins. Use `COOKIE_SECURE=true` when serving the application over HTTPS.
+Set the generated `JWT_SECRET` in `Backend/.env`. To create a first administrator for an empty database, set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD`. The API creates the account on startup when no administrator exists. Set `COOKIE_SECURE=true` for HTTPS deployments and configure `FRONTEND_ORIGINS` for their exact origins.
 
-The frontend uses the same-origin Next.js API rewrite to reach the backend; `BACKEND_URL` configures its upstream address.
+Run schema provisioning from the Backend directory with a MongoDB identity that can create collections and indexes and update validators:
+
+```bash
+cd Backend
+python -m app.database
+cd ..
+```
+
+For deployment, provision using a setup identity and use a database-scoped application identity for normal requests. Schema and index decisions are described in the [MongoDB database design](docs/database-schema.md).
 
 ### 3. Run both applications
 
@@ -59,65 +69,67 @@ The frontend uses the same-origin Next.js API rewrite to reach the backend; `BAC
 bash start.sh
 ```
 
-On a Unix checkout ensure the scripts are executable (`chmod +x start.sh stop.sh`), then use `./start.sh`. The supervisor performs configuration and port checks, starts both services, waits for the health endpoints, and keeps the services running in the background. Logs are available in `.taskflow-run/backend.log` and `.taskflow-run/frontend.log`.
+On Unix, make the scripts executable with `chmod +x start.sh stop.sh` if needed. The supervisor checks configuration and ports, starts both services, and waits for their health endpoints. Logs are under `.taskflow-run/`.
 
-- Frontend: http://127.0.0.1:3000
-- Swagger API: http://127.0.0.1:8000/docs
-- OpenAPI JSON: http://127.0.0.1:8000/openapi.json
+- Frontend <http://localhost:3000>
+- Swagger <http://127.0.0.1:8000/docs>
+- OpenAPI <http://127.0.0.1:8000/openapi.json>
 
-Stop the application with `./stop.sh` (or `bash stop.sh`). Its local authenticated control socket requests the supervisor to terminate the child process groups and remove its PID state. PostgreSQL may be stopped separately using `docker compose stop database` if the included Compose service is used.
+Stop the application with `bash stop.sh`. Stop the local MongoDB container separately with `docker compose stop database`. For manual development, run `python -m uvicorn app.main:app --reload --port 8000` from Backend and `npm run dev` from Frontend.
 
-For individual manual development sessions, run `python -m uvicorn app.main:app --port 8000` from `Backend` using the activated virtual environment, and `npm run dev` from `Frontend`.
+### Sign-in email notifications
 
-### Optional demonstration workspace
+Sign-up creates a Developer account and sends the user to the sign-in page. Sign-in requires a valid password and an active account. Successful sign-ins create a revocable session and, when SMTP is configured, queue a notification to the email stored on the account. Signing out clears the browser cookie and invalidates the corresponding server-side session.
 
-With the database configured, run from the Backend directory:
+For actual email delivery, add your SMTP provider's settings to the ignored `Backend/.env`:
 
-```bash
-python -m app.seed
+```dotenv
+SMTP_HOST=smtp.your-provider.example
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=your-smtp-username
+SMTP_PASSWORD=your-smtp-password
+SMTP_FROM=notifications@your-verified-domain.example
 ```
 
-The seed creates illustrative projects and tasks. All demo accounts use `TaskFlowDemo123!` and are intended for local evaluation only. Use a disposable database for demos.
+Use the sender address authorized by your provider. For implicit TLS use `SMTP_SECURITY=tls` and the provider's port, typically 465. For an unauthenticated SMTP capture server on loopback, use `SMTP_SECURITY=local` and its port. Leave `SMTP_HOST` empty to disable email delivery. Restart FastAPI after changing these settings.
 
-| Role | Email |
-| --- | --- |
-| Administrator | demo.admin@example.com |
-| Project manager | demo.manager@example.com |
-| Developer | demo.developer@example.com |
+On an existing database, run `python -m app.database` with the setup identity to provision the auth collections and expiry indexes before starting the updated API. Previously issued sessions require a fresh sign-in after this upgrade. The mail worker retries temporary delivery failures without asking users to sign in again.
 
-## Roles and workflow
+### Optional local demo
 
-Administrators register and manage users, create/edit/delete projects, assign managers and developers, and view workspace statistics. Managers see their assigned projects, create and manage tasks, set priority and dates, review submissions and comment. Developers see their own assigned tasks, update progress, submit for review and comment.
+Run `python -m app.seed` from Backend after provisioning the local replica set. The sample accounts are `demo.admin@example.com`, `demo.manager@example.com`, and `demo.developer@example.com`, with the shared password `TaskFlowDemo123!`. The seed command only accepts a loopback replica set. Imported accounts can have different credentials.
 
-Task statuses are Pending → In Progress → In Review → Completed. Managers can approve reviewed work or request changes. Developers can return work in progress to pending. Overdue tasks are incomplete tasks whose due date has passed. The backend derives every relevant object scope from the authenticated user and checks project membership when assigning tasks. Attempting to access another person's private task returns 404.
+### Import an existing PostgreSQL workspace
 
-## Database schema and indexes
+1. Pause writes to PostgreSQL and keep its original environment file in a private location.
+2. Configure `MONGODB_URI` and `MONGODB_DATABASE` for an empty destination database.
+3. Run the following from Backend. The machine must have the PostgreSQL `psql` client.
 
-See [database design](docs/database-schema.md) and [PostgreSQL schema](docs/schema.sql) for entities, relations and indexing decisions. Alembic applies the versioned schema migration on startup. You can also run `python -m alembic upgrade head` from Backend before starting the API. Database constraints enforce foreign keys, role/status/priority enumerations, date ordering and membership uniqueness. Password hashes are omitted from API response schemas.
+```bash
+python -m app.import_postgres --source-env /private/postgres.env \
+  --credentials-out ../.taskflow-run/atlas-demo-credentials.json
+```
 
-## Tests and production build
+Use `--psql` to supply the executable path if it is outside `PATH`. Use an existing private directory for `--credentials-out`. The importer copies a consistent source snapshot, embeds project membership, preserves IDs and relationships, and verifies collection counts. Known shared demo passwords are replaced with unique credentials. The credentials file is private and must stay outside source control. If the source has no known demo passwords, omit `--credentials-out`. Keep the PostgreSQL data until the MongoDB cutover is verified.
+
+## Verification
+
+The backend tests require a separate test MongoDB replica set or a disposable local development replica set. The fixture creates and drops a uniquely named database for each test. It never uses the configured application database.
 
 ```bash
 cd Backend
-python -m pytest -q
+TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=taskflow' python -m pytest -q
 cd ../Frontend
 npm run lint
 npm run build
 ```
 
-Automated backend tests use an isolated in-memory SQLite database with foreign-key enforcement so they are repeatable and independent of the configured PostgreSQL data. The normal application uses PostgreSQL.
-
-## API documentation
-
-Swagger UI groups APIs into Authentication, Users, Projects, Tasks, Collaboration and Analytics. Sign in through `POST /api/auth/login` and use the returned access token in Swagger's Bearer authorization or the session cookie.
+In PowerShell, set `$env:TEST_MONGODB_URI` before running Pytest.
 
 ## Assessment artifacts
 
-- Source repository: [TaskFlow GitHub repository](https://github.com/manyamohanan57/taskflow-project-management)
-- [Database design](docs/database-schema.md)
-- [Assessment checklist](docs/assessment-checklist.md)
-- [Backend test results](docs/backend-test-results.txt), [frontend lint results](docs/frontend-lint-results.txt), and [frontend production build results](docs/frontend-build-results.txt)
-- [Browser and PostgreSQL verification](docs/browser-verification.md)
-- [OpenAPI JSON](docs/openapi.json)
-- [Screenshots](docs/screenshots/) and [application demonstration video](docs/taskflow-demo.mp4)
-- Environment examples and pinned dependency manifests are included.
+- [Database design](docs/database-schema.md), [assessment checklist](docs/assessment-checklist.md), and [OpenAPI JSON](docs/openapi.json)
+- [Backend test results](docs/backend-test-results.txt), [frontend lint results](docs/frontend-lint-results.txt), and [frontend build results](docs/frontend-build-results.txt)
+- [Browser verification](docs/browser-verification.md), [screenshots](docs/screenshots/), and [demonstration video](docs/taskflow-demo.mp4)
+- [TaskFlow GitHub repository](https://github.com/manyamohanan57/taskflow-project-management)

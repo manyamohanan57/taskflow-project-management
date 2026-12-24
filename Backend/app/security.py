@@ -1,19 +1,22 @@
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from secrets import token_urlsafe
+from uuid import uuid4
 
 import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from .database import get_db
-from .models import User
 
 passwords = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH = passwords.hash(token_urlsafe(32))
 bearer = HTTPBearer(auto_error=False)
 COOKIE_NAME = "taskflow_session"
 TOKEN_MINUTES = 120
+TOKEN_ISSUER = "taskflow"
 
 
 def secret():
@@ -23,47 +26,66 @@ def secret():
     return value
 
 
-def issue_token(user_id: int):
-    now = datetime.now(timezone.utc)
-    return jwt.encode(
+def unauthorized(detail="Please sign in again"):
+    return HTTPException(401, detail, headers={"WWW-Authenticate": "Bearer"})
+
+
+def new_session(user_id, signed_in_at):
+    session_id = uuid4().hex
+    expires_at = signed_in_at + timedelta(minutes=TOKEN_MINUTES)
+    token = jwt.encode(
         {
             "sub": str(user_id),
-            "iat": now,
-            "exp": now + timedelta(minutes=TOKEN_MINUTES),
+            "jti": session_id,
+            "iss": TOKEN_ISSUER,
+            "iat": signed_in_at,
+            "exp": expires_at,
         },
         secret(),
         algorithm="HS256",
     )
+    return token, {"_id": session_id, "user_id": user_id, "expires_at": expires_at}
+
+
+def decode_session(token):
+    if not token:
+        return None
+    try:
+        claims = jwt.decode(
+            token,
+            secret(),
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            options={"require": ["sub", "jti", "iss", "exp", "iat"]},
+        )
+        user_id = int(claims["sub"])
+        if not 1 <= user_id <= 2**63 - 1:
+            return None
+        return {"_id": claims["jti"], "user_id": user_id}
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
+        return None
 
 
 def current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
+    db: Database = Depends(get_db),
 ):
     token = credentials.credentials if credentials else request.cookies.get(COOKIE_NAME)
-    try:
-        if not token:
-            raise ValueError("Missing token")
-        payload = jwt.decode(
-            token,
-            secret(),
-            algorithms=["HS256"],
-            options={"require": ["sub", "exp", "iat"]},
-        )
-        user = db.get(User, int(payload["sub"]))
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        user = None
-    if not user or not user.active:
-        raise HTTPException(
-            401, "Please sign in again", headers={"WWW-Authenticate": "Bearer"}
-        )
+    session = decode_session(token)
+    if session is None or not db.auth_sessions.find_one(
+        session | {"expires_at": {"$gt": datetime.now(UTC)}}, {"_id": 1}
+    ):
+        raise unauthorized()
+    user = db.users.find_one({"_id": session["user_id"], "active": True})
+    if user is None:
+        raise unauthorized()
     return user
 
 
 def require_role(*roles):
-    def authorized(user: User = Depends(current_user)):
-        if user.role not in roles:
+    def authorized(user: dict = Depends(current_user)):
+        if user["role"] not in roles:
             raise HTTPException(403, "You do not have permission for this action")
         return user
 
