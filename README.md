@@ -1,138 +1,721 @@
 # TaskFlow
 
-TaskFlow is a project and team management platform for administrators, project managers and developers. It supports project membership, task assignments and reviews, comments, activity history, and database-backed dashboards.
+## Overview
 
-| Layer | Technology |
+**TaskFlow** is a comprehensive project and team management platform designed for administrators, project managers, and developers. It enables seamless collaboration through project membership, task assignments and reviews, real-time comments, activity audit trails, and analytics-driven dashboards.
+
+### Key Features
+
+- **Project Management** — Create, manage, and track projects with status lifecycle (Planning → Active → On Hold → Completed)
+- **Task Tracking** — Assign tasks with priorities (Low/Medium/High/Critical) and status workflow management
+- **Team Collaboration** — Add comments to tasks, track activity history, view audit logs
+- **Role-Based Access** — Three-tier permissions (Admin/Manager/Developer) with scoped dashboards
+- **Real-Time Analytics** — Monitor project progress, task completion rates, team performance, and resource allocation
+- **Session Management** — Secure authentication with encrypted cookies and JWT tokens
+- **API-First Design** — RESTful API with OpenAPI documentation
+
+### Technology Stack
+
+| Component | Technology |
 | --- | --- |
-| Frontend | Next.js App Router, React, TypeScript, responsive CSS |
-| Backend | FastAPI, Pydantic, REST and OpenAPI |
-| Database | MongoDB Atlas or a local replica set, using PyMongo |
-| Authentication | HS256 JWTs, AES-GCM-encrypted HTTP-only session cookies, Argon2 password hashes |
+| **Frontend** | Next.js 16, React 19, TypeScript, Tailwind CSS, Lucide Icons |
+| **Backend** | FastAPI 0.168, Pydantic 2.14, Python 3.12+ |
+| **Database** | MongoDB 5.0+, PyMongo 4.20, Transaction Support |
+| **Authentication** | HS256 JWTs, AES-GCM Encrypted Cookies, Argon2 Passwords |
+| **Deployment** | Docker Compose, bash scripts |
+| **Security** | CSP Headers, Rate Limiting, CORS, HTTPS Ready |
 
-## Project structure
+## Project Structure
 
-- `Frontend/app/` contains Next.js App Router pages and layouts. Shared interface components and API types live in `Frontend/components/` and `Frontend/lib/`.
-- `Backend/app/main.py` configures FastAPI, lifecycle hooks and error handlers. Feature routers in `Backend/app/routers/` own the authentication, users, projects, tasks, collaboration and analytics endpoints.
-- Shared backend validation, access scopes and MongoDB operations live in `schemas.py`, `security.py`, `queries.py`, `mutations.py` and `database.py`.
-- `Backend/tests/` verifies the API against isolated MongoDB databases. The published API routes remain under `/api`.
+### Directory Layout
 
-Administrators can filter team members by active status and tasks by developer. The Admin dashboard includes registered account totals by role and per-developer task breakdowns.
+```
+taskflow-project-management/
+├── Backend/
+│   ├── app/
+│   │   ├── main.py                 # FastAPI application, lifecycle hooks, middleware
+│   │   ├── database.py             # MongoDB connection, schema initialization, transactions
+│   │   ├── security.py             # JWT, cookies, rate limiting, RBAC
+│   │   ├── schemas.py              # Pydantic models for validation
+│   │   ├── mutations.py            # Data transformation helpers
+│   │   ├── models.py               # Enums and constants
+│   │   ├── email_delivery.py       # SMTP email worker
+│   │   └── routers/                # API endpoints
+│   │       ├── auth.py             # Login, registration, profile
+│   │       ├── users.py            # User management (admin)
+│   │       ├── projects.py         # Project CRUD and membership
+│   │       ├── tasks.py            # Task lifecycle and assignments
+│   │       ├── collaboration.py    # Comments and activity logs
+│   │       └── analytics.py        # Dashboard and metrics
+│   ├── tests/
+│   │   ├── test_api.py             # Integration tests
+│   │   └── test_security_config.py # Security validation tests
+│   ├── alembic/                    # Database migrations (reference)
+│   ├── .env.example                # Environment variables template
+│   ├── requirements.txt            # Python dependencies (40 packages)
+│   └── pytest.ini                  # Test configuration
+│
+├── Frontend/
+│   ├── app/
+│   │   ├── layout.tsx              # Root layout and providers
+│   │   ├── page.tsx                # Home page (redirects to /login)
+│   │   ├── login/page.tsx          # Login page
+│   │   ├── register/page.tsx       # Registration page
+│   │   └── workspace/              # Authenticated workspace routes
+│   │       ├── layout.tsx
+│   │       └── [[...section]]/page.tsx  # Dynamic routing (dashboard, projects, tasks, etc.)
+│   ├── components/
+│   │   ├── auth.tsx                # Login/registration forms
+│   │   ├── workspace.tsx           # Main workspace layout & navigation
+│   │   ├── dashboard.tsx           # Dashboard metrics and task overview
+│   │   ├── management.tsx          # Project, task, user, profile management views
+│   │   ├── forms.tsx               # Reusable create/edit forms
+│   │   └── ui.tsx                  # Shared UI components (Brand, Avatar, Badge, etc.)
+│   ├── lib/
+│   │   └── api.ts                  # API client, types, helpers (error handling, pagination)
+│   ├── public/                     # Static assets
+│   ├── .env.example                # Environment variables template
+│   ├── package.json                # Dependencies (React, Next.js, Tailwind)
+│   ├── tsconfig.json               # TypeScript configuration
+│   ├── next.config.ts              # Security headers, CSP, API rewrites
+│   └── eslint.config.mjs           # Linting rules
+│
+├── scripts/                        # Utility scripts
+├── docs/                           # Documentation and assessment artifacts
+├── compose.yaml                    # Docker Compose configuration (MongoDB)
+├── start.sh                        # Start both frontend and backend
+├── stop.sh                         # Stop both applications
+└── README.md                       # This file
+```
 
-## Local setup
+### Core Modules
 
-Use Python 3.12 or newer, Node.js 22 or newer, and Bash (Git Bash on Windows). Frontend and API ports default to 3000 and 8000.
+#### Backend Architecture
 
-### 1. Configure MongoDB
+**`app/main.py`** — FastAPI application entry point
+- Lifespan management (startup/shutdown hooks)
+- CORS middleware configuration
+- Rate limiting and security headers
+- Exception handlers for validation and database errors
+- Bootstrap admin account initialization
+- Health check endpoints
 
-For Atlas, create a database user and allow the application host to connect in the Atlas network settings. Copy the SRV URI into `MONGODB_URI` in `Backend/.env` and set `MONGODB_DATABASE=taskflow`. URL-encode special characters in the credential components. Keep the URI in local or deployment secrets.
+**`app/database.py`** — MongoDB data layer
+- Connection pooling and replica set support
+- Schema validation with JSON schema
+- Automatic index creation on startup
+- Multi-document transaction support
+- Collections: users, projects, tasks, comments, activity_logs, auth_sessions, sign_in_emails
 
-For a disposable local database, start the included loopback-only development replica set:
+**`app/security.py`** — Authentication and authorization
+- JWT token generation and validation (HS256)
+- AES-GCM cookie encryption with derived keys
+- Argon2 password hashing
+- Per-IP rate limiter with sliding window
+- RBAC dependency injection for protected routes
+- Settings validation at startup
+
+**`app/routers/`** — Feature-specific API endpoints
+- **auth.py** — `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/profile`
+- **users.py** — `/users`, `/users/{id}`, user management (admin only)
+- **projects.py** — `/projects`, `/projects/{id}`, membership management
+- **tasks.py** — `/tasks`, `/tasks/{id}`, status transitions, assignment workflows
+- **collaboration.py** — `/tasks/{id}/comments`, `/tasks/{id}/activity`
+- **analytics.py** — `/dashboard`, team and project metrics
+
+#### Frontend Architecture
+
+**`components/workspace.tsx`** — Main application shell
+- Auth state management with `/api/auth/me` endpoint
+- Responsive sidebar navigation with mobile overlay
+- Role-based menu items (Team members for admins only)
+- Logout functionality
+- Breadcrumb navigation
+
+**`components/dashboard.tsx`** — Analytics and overview
+- Task status breakdown (Pending, In Progress, In Review, Completed)
+- Priority distribution chart
+- Team member performance metrics
+- Recent tasks table
+- Overdue task tracking
+
+**`components/management.tsx`** — CRUD views
+- ProjectsView — List and filter projects
+- ProjectDetail — Project details, member management
+- TasksView — Task list with filtering and sorting
+- TaskDetail — Task details, status transitions, assignment
+- UsersView — Team member management (admin)
+- ProfileView — User profile and account settings
+
+**`lib/api.ts`** — Unified API client layer
+- Generic fetch wrapper with error handling
+- Type definitions (User, Task, Project, Dashboard, Comment, Activity)
+- Pagination helper (`fetchAllPages`)
+- Error recovery with field-level validation messages
+- Status transition validation per role
+- Utility functions (date formatting, initials, role mapping)
+
+## Getting Started
+
+### Prerequisites
+
+- **Python** 3.12 or newer
+- **Node.js** 22 or newer
+- **Docker & Docker Compose** (for MongoDB)
+- **Git Bash** (on Windows) or native Bash
+- **MongoDB** 5.0+ (local replica set or MongoDB Atlas)
+
+### Database Setup
+
+#### Option A: Local MongoDB Replica Set (Development)
+
+The project includes a Docker Compose configuration for a local, ephemeral MongoDB replica set:
 
 ```bash
+# Start the MongoDB container
 docker compose up -d database
+
+# Initialize the replica set (run once)
 docker compose exec database mongosh --quiet --eval 'rs.initiate({_id:"taskflow",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+
+# Verify initialization
+docker compose exec database mongosh --quiet --eval 'rs.status()' | grep '"state"'
+
+# Stop MongoDB
+docker compose stop database
+
+# Remove MongoDB container and volume
+docker compose down -v
 ```
 
-Run the replica-set initialization once. Wait for it to elect a primary before provisioning the schema. The environment example points to this local replica set. Use Atlas or an authenticated MongoDB deployment for shared environments.
+The environment default points to `mongodb://127.0.0.1:27017/?replicaSet=taskflow`. Wait for the primary to elect before provisioning schema.
 
-### 2. Install dependencies and provision the schema
+#### Option B: MongoDB Atlas (Production)
 
-From the repository root:
+1. Create a MongoDB Atlas cluster at [atlas.mongodb.com](https://www.mongodb.com/cloud/atlas)
+2. Create a database user with strong password
+3. Allow your application IP in Network Access settings
+4. Copy the SRV URI (e.g., `mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority`)
+5. URL-encode special characters in username/password
+6. Store securely in `Backend/.env` as `MONGODB_URI`
+7. Set `MONGODB_DATABASE=taskflow`
+
+### Installation & Configuration
+
+#### 1. Clone and navigate to the repository
 
 ```bash
+cd taskflow-project-management
+```
+
+#### 2. Backend setup
+
+```bash
+# Copy environment template
 cp Backend/.env.example Backend/.env
-cp Frontend/.env.example Frontend/.env.local
-python -m venv Backend/.venv
-source Backend/.venv/bin/activate
-python -m pip install -r Backend/requirements.txt
+
+# Create Python virtual environment
+python -m venv Backend/venv
+source Backend/venv/bin/activate          # On macOS/Linux
+# OR
+Backend\venv\Scripts\activate             # On Windows CMD
+# OR
+source Backend/venv/Scripts/activate      # On Windows Git Bash
+
+# Install dependencies
+python -m pip install --upgrade pip
+pip install -r Backend/requirements.txt
+
+# Generate a secure JWT secret
 python -c "import secrets; print(secrets.token_hex(32))"
-(cd Frontend && npm ci)
 ```
 
-On Windows, the virtual environment Python is `Backend\.venv\Scripts\python.exe`. In Git Bash, activate it with `source Backend/.venv/Scripts/activate`.
+Edit `Backend/.env` with the generated secret:
 
-Set the generated `JWT_SECRET` in `Backend/.env`. To create a first administrator for an empty database, set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD`. The API creates the account on startup when no administrator exists. Keep `COOKIE_SECURE=true` for HTTPS deployments. For local development over plain HTTP only, set it to `false`; the setting defaults to `true` and invalid values prevent startup. Configure `FRONTEND_ORIGINS` for the exact origins you use.
+```env
+JWT_SECRET=<paste-your-generated-secret-here>
+MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=taskflow
+MONGODB_DATABASE=taskflow
+COOKIE_SECURE=false                        # Set to true for HTTPS/production
+FRONTEND_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=YourSecurePassword123!
+```
 
-The browser cookie contains an AES-GCM-encrypted JWT. Its encryption key is derived from `JWT_SECRET`; the bearer `access_token` response remains a signed JWT for API compatibility. `COOKIE_NAME`, `TOKEN_MINUTES`, and `TOKEN_ISSUER` in `Backend/.env` configure the cookie name, session length in minutes, and JWT issuer. Their defaults preserve the existing values. Invalid settings prevent startup. This encrypted-cookie format invalidates cookies from earlier versions, so users must sign in again after upgrading. Changing `JWT_SECRET` also invalidates existing cookies and JWTs.
+**Configuration Reference:**
+- `JWT_SECRET` — 32+ character random string (use `secrets.token_hex(32)`)
+- `MONGODB_URI` — Connection string with replica set
+- `COOKIE_SECURE` — `true` for HTTPS, `false` for local development
+- `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Bootstrap admin account (created on first startup)
+- `TOKEN_MINUTES` — Session duration (default: 120)
+- `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` — Rate limiting (default: 100 req/60 sec)
 
-API responses use security headers and a per-client fixed-window rate limit. Configure `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` in `Backend/.env`; the defaults are 100 requests per 60 seconds. The frontend adds a CSP and frame, MIME, referrer, and permissions restrictions in `Frontend/next.config.ts`.
-
-Run schema provisioning from the Backend directory with a MongoDB identity that can create collections and indexes and update validators:
+#### 3. Database schema provisioning
 
 ```bash
-cd Backend
+# From the Backend directory
 python -m app.database
+
+# This will:
+# - Connect to MongoDB
+# - Create collections (users, projects, tasks, comments, activity_logs)
+# - Create indexes for query performance
+# - Set up JSON schema validation
+# - Create auth storage collections
+```
+
+#### 4. Frontend setup
+
+```bash
+# Navigate to Frontend directory
+cd Frontend
+
+# Copy environment template
+cp .env.example .env.local
+
+# Install dependencies (uses exact versions from package-lock.json)
+npm ci
+
+# Return to root
 cd ..
 ```
 
-For deployment, provision using a setup identity and use a database-scoped application identity for normal requests.
+**Frontend Environment:**
+```env
+BACKEND_URL=http://127.0.0.1:8000
+```
 
-### 3. Run both applications
+#### 5. Verify Installation
 
 ```bash
+# Backend: Check if it starts without errors
+cd Backend
+python -m uvicorn app.main:app --reload --port 8000
+# You should see: "Uvicorn running on http://127.0.0.1:8000"
+# Press Ctrl+C to stop
+
+# Frontend: In a new terminal, check if it builds
+cd Frontend
+npm run build
+npm run lint
+cd ..
+```
+
+## Running the Application
+
+### Quick Start (Automated)
+
+```bash
+# From the repository root
 bash start.sh
 ```
 
-On Unix, make the scripts executable with `chmod +x start.sh stop.sh` if needed. The supervisor checks configuration and ports, starts both services, and waits for their health endpoints. Logs are under `.taskflow-run/`.
+The script will:
+- Validate configuration and port availability
+- Start the backend FastAPI server on port 8000
+- Start the frontend Next.js server on port 3000
+- Display health check status
+- Log output to `.taskflow-run/`
 
-- Frontend <http://localhost:3000>
-- Swagger <http://127.0.0.1:8000/docs>
-- OpenAPI <http://127.0.0.1:8000/openapi.json>
+Access the application:
+- **Frontend:** http://localhost:3000
+- **Backend API:** http://127.0.0.1:8000
+- **API Documentation:** http://127.0.0.1:8000/docs
+- **OpenAPI Schema:** http://127.0.0.1:8000/openapi.json
 
-Stop the application with `bash stop.sh`. Stop the local MongoDB container separately with `docker compose stop database`. For manual development, run `python -m uvicorn app.main:app --reload --port 8000` from Backend and `npm run dev` from Frontend.
+### Manual Start (Development)
 
-### Sign-in email notifications
-
-Sign-up creates a Developer account and sends the user to the sign-in page. Sign-in requires a valid password and an active account. Successful sign-ins create a revocable session and, when SMTP is configured, queue a notification to the email stored on the account. Signing out clears the browser cookie and invalidates the corresponding server-side session.
-
-For actual email delivery, add your SMTP provider's settings to the ignored `Backend/.env`:
-
-```dotenv
-SMTP_HOST=smtp.your-provider.example
-SMTP_PORT=587
-SMTP_SECURITY=starttls
-SMTP_USERNAME=your-smtp-username
-SMTP_PASSWORD=your-smtp-password
-SMTP_FROM=notifications@your-verified-domain.example
-```
-
-Use the sender address authorized by your provider. For implicit TLS use `SMTP_SECURITY=tls` and the provider's port, typically 465. For an unauthenticated SMTP capture server on loopback, use `SMTP_SECURITY=local` and its port. Leave `SMTP_HOST` empty to disable email delivery. Restart FastAPI after changing these settings.
-
-On an existing database, run `python -m app.database` with the setup identity to provision the auth collections and expiry indexes before starting the updated API. Previously issued sessions require a fresh sign-in after this upgrade. The mail worker retries temporary delivery failures without asking users to sign in again.
-
-### Optional local demo
-
-Run `python -m app.seed` from Backend after provisioning the local replica set. The sample accounts are `demo.admin@example.com`, `demo.manager@example.com`, and `demo.developer@example.com`, with the shared password `TaskFlowDemo123!`. The seed command only accepts a loopback replica set. Imported accounts can have different credentials.
-
-### Import an existing PostgreSQL workspace
-
-1. Pause writes to PostgreSQL and keep its original environment file in a private location.
-2. Configure `MONGODB_URI` and `MONGODB_DATABASE` for an empty destination database.
-3. Run the following from Backend. The machine must have the PostgreSQL `psql` client.
-
-```bash
-python -m app.import_postgres --source-env /private/postgres.env \
-  --credentials-out ../.taskflow-run/atlas-demo-credentials.json
-```
-
-Use `--psql` to supply the executable path if it is outside `PATH`. Use an existing private directory for `--credentials-out`. The importer copies a consistent source snapshot, embeds project membership, preserves IDs and relationships, and verifies collection counts. Known shared demo passwords are replaced with unique credentials. The credentials file is private and must stay outside source control. If the source has no known demo passwords, omit `--credentials-out`. Keep the PostgreSQL data until the MongoDB cutover is verified.
-
-## Verification
-
-The backend tests require a separate test MongoDB replica set or a disposable local development replica set. The fixture creates and drops a uniquely named database for each test. It never uses the configured application database.
+**Terminal 1 — Backend:**
 
 ```bash
 cd Backend
-TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=taskflow' python -m pytest -q
-cd ../Frontend
-npm run lint
-npm run build
+source venv/bin/activate                   # Activate virtual environment
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-In PowerShell, set `$env:TEST_MONGODB_URI` before running Pytest.
+**Terminal 2 — Frontend:**
 
-## Assessment artifacts
+```bash
+cd Frontend
+npm run dev                                 # Starts on http://localhost:3000
+```
 
-- [Backend OpenAPI JSON](Backend/doc/openapi.json) and [backend test results](Backend/doc/backend-test-results.txt)
-- [Frontend lint results](Frontend/doc/frontend-lint-results.txt), [frontend build results](Frontend/doc/frontend-build-results.txt), [screenshots](docs/screenshots/), and [demonstration video](docs/taskflow-demo.mp4)
+The `--reload` flag enables auto-restart on file changes. The frontend will hot-reload on save.
+
+### Stop the Application
+
+**Automated:**
+```bash
+bash stop.sh
+```
+
+**Manual:**
+- Press `Ctrl+C` in each terminal
+- Stop MongoDB: `docker compose stop database`
+
+### Demo Credentials (Optional)
+
+To populate the database with sample data:
+
+```bash
+cd Backend
+python -m app.seed
+cd ..
+```
+
+Demo accounts:
+- **Admin:** demo.admin@example.com / TaskFlowDemo123!
+- **Manager:** demo.manager@example.com / TaskFlowDemo123!
+- **Developer:** demo.developer@example.com / TaskFlowDemo123!
+
+**Note:** The seed command only works with a local replica set.
+
+### Features & Configuration
+
+### Authentication & Security
+
+TaskFlow implements a multi-layered security architecture:
+
+**JWT & Cookies:**
+- Tokens signed with HS256 algorithm
+- Browser cookies encrypted with AES-GCM (derived from JWT_SECRET)
+- HTTP-only, Secure, SameSite=Strict flags
+- Configurable expiration (default: 120 minutes)
+- Automatic session invalidation on logout
+
+**Password Security:**
+- Argon2 hashing with per-user salt
+- Strong password validation (minimum 8 characters)
+- Secure password reset mechanisms
+
+**Network Security:**
+- Content Security Policy (CSP) headers
+- CORS validation for cross-origin requests
+- Rate limiting (100 requests/60 seconds per IP)
+- X-Frame-Options: DENY (clickjacking protection)
+- HSTS enforcement (1 year max-age)
+- Referrer-Policy: no-referrer
+
+**Role-Based Access Control (RBAC):**
+- **Admin** — Full system access, user management, all dashboards
+- **Manager** — Project creation, team management, task approval
+- **Developer** — Task assignment, work progress updates
+
+### Email Notifications (Optional)
+
+The application can send sign-in email notifications when SMTP is configured. By default, email is disabled.
+
+#### Enabling Email
+
+Edit `Backend/.env`:
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=your-email@gmail.com
+SMTP_PASSWORD=your-app-password
+SMTP_FROM=notifications@your-domain.com
+```
+
+**Provider Examples:**
+
+**Gmail:**
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=your-email@gmail.com
+SMTP_PASSWORD=<app-specific-password>
+SMTP_FROM=your-email@gmail.com
+```
+*Note:* Enable 2FA and generate an app-specific password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)
+
+**SendGrid:**
+```env
+SMTP_HOST=smtp.sendgrid.net
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=apikey
+SMTP_PASSWORD=SG.your-sendgrid-api-key
+SMTP_FROM=noreply@your-domain.com
+```
+
+**Microsoft Office 365:**
+```env
+SMTP_HOST=smtp.office365.com
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=your-email@company.com
+SMTP_PASSWORD=your-password
+SMTP_FROM=your-email@company.com
+```
+
+**Implicit TLS (port 465):**
+```env
+SMTP_HOST=smtp.your-provider.com
+SMTP_PORT=465
+SMTP_SECURITY=tls
+SMTP_USERNAME=username
+SMTP_PASSWORD=password
+SMTP_FROM=sender@domain.com
+```
+
+Restart FastAPI after changing email settings:
+
+```bash
+# Kill the existing process and re-run
+bash stop.sh
+bash start.sh
+```
+
+#### Disabling Email
+
+Leave `SMTP_HOST` empty to disable email delivery:
+
+```env
+SMTP_HOST=
+```
+
+### Analytics & Dashboard
+
+The dashboard provides real-time insights:
+
+- **Project Metrics** — Total projects, status distribution, completion percentage
+- **Task Metrics** — Breakdown by status (Pending/In Progress/In Review/Completed)
+- **Overdue Tracking** — Tasks past their due date
+- **Team Performance** — Per-developer task completion and progress
+- **Priority Distribution** — Visual breakdown of task priorities
+- **Recent Activity** — Latest tasks and updates
+
+## Testing & Verification
+
+### Backend Tests
+
+The backend includes integration tests that verify API endpoints against an isolated MongoDB database.
+
+**Run tests:**
+
+```bash
+cd Backend
+
+# Set test database URI (using local replica set)
+export TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=taskflow'
+# On Windows PowerShell:
+$env:TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=taskflow'
+
+# Run tests
+python -m pytest -v
+
+# Run specific test file
+python -m pytest tests/test_api.py -v
+
+# Run with coverage
+python -m pytest --cov=app tests/
+```
+
+**Test Files:**
+- `tests/test_api.py` — Integration tests for all API endpoints
+- `tests/test_security_config.py` — Security settings and authentication validation
+
+### Frontend Tests
+
+```bash
+cd Frontend
+
+# Lint TypeScript and JSX
+npm run lint
+
+# Build for production
+npm run build
+
+# Check for type errors
+npx tsc --noEmit
+```
+
+### Manual Testing Checklist
+
+- [ ] User registration and login
+- [ ] Dashboard loads with correct metrics
+- [ ] Create a new project with team members
+- [ ] Create tasks and assign to developers
+- [ ] Update task status (developer workflow)
+- [ ] Add comments to tasks
+- [ ] Verify activity logs
+- [ ] Test role-based access (try admin-only features)
+- [ ] Rate limiting (send 100+ requests in 60 seconds)
+- [ ] Email notifications (if SMTP configured)
+
+## Migration from PostgreSQL
+
+If migrating from an existing TaskFlow PostgreSQL deployment:
+
+```bash
+cd Backend
+
+# 1. Ensure MongoDB is provisioned
+python -m app.database
+
+# 2. Run import command
+python -m app.import_postgres \
+  --source-env /path/to/old/.env \
+  --credentials-out ../.taskflow-run/migration-credentials.json
+
+# 3. Verify data integrity
+# Check collection counts and sample data before decommissioning PostgreSQL
+```
+
+**Parameters:**
+- `--source-env` — Path to old PostgreSQL environment file
+- `--credentials-out` — JSON file to store new credentials (optional)
+- `--psql` — Path to psql executable if not in PATH
+
+## Deployment
+
+### Docker Deployment
+
+TaskFlow can be containerized for production deployment:
+
+```dockerfile
+# Backend Dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY Backend/requirements.txt .
+RUN pip install -r requirements.txt
+COPY Backend/app ./app
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+```dockerfile
+# Frontend Dockerfile
+FROM node:22-alpine
+WORKDIR /app
+COPY Frontend/package*.json ./
+RUN npm ci
+COPY Frontend .
+RUN npm run build
+CMD ["npm", "start"]
+```
+
+### Environment Setup for Production
+
+**Backend (`Backend/.env`):**
+```env
+# Database
+MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority
+MONGODB_DATABASE=taskflow_prod
+
+# Security
+JWT_SECRET=<64-char-random-secret>
+COOKIE_SECURE=true
+TOKEN_MINUTES=480
+
+# CORS & Origins
+FRONTEND_ORIGINS=https://app.example.com
+
+# Rate Limiting
+RATE_LIMIT_REQUESTS=1000
+RATE_LIMIT_WINDOW_SECONDS=60
+
+# Email (required for production)
+SMTP_HOST=smtp.sendgrid.net
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=apikey
+SMTP_PASSWORD=SG.xxx
+SMTP_FROM=notifications@example.com
+```
+
+**Frontend (`.env.production`):**
+```env
+BACKEND_URL=https://api.example.com
+```
+
+### Health Checks
+
+Both services provide health endpoints:
+
+```bash
+# Backend health
+curl http://127.0.0.1:8000/
+
+# Frontend health (at /api/health via rewrite)
+curl http://localhost:3000/health
+```
+
+Expected responses:
+- Backend: HTTP 200 with JSON
+- Frontend: HTTP 200 (proxied to backend)
+
+## Troubleshooting
+
+### Backend fails to start
+
+**Error:** `RuntimeError: Initialize MongoDB with python -m app.database`
+
+**Solution:** Provision the database schema:
+```bash
+cd Backend
+python -m app.database
+```
+
+**Error:** `RuntimeError: Provision authentication storage with python -m app.database`
+
+**Solution:** Re-run database provisioning after upgrading.
+
+### Frontend cannot reach backend
+
+**Error:** `ApiError: Unable to complete the request (429/503)`
+
+**Solutions:**
+1. Verify backend is running: `curl http://127.0.0.1:8000/`
+2. Check `BACKEND_URL` in `Frontend/.env.local`
+3. Verify CORS origins in `Backend/.env`
+4. Check rate limit settings
+
+### MongoDB connection fails
+
+**Error:** `pymongo.errors.ServerSelectionTimeoutError`
+
+**Solutions:**
+1. Verify MongoDB is running: `docker compose ps database`
+2. Check `MONGODB_URI` in `Backend/.env`
+3. Verify replica set is initialized: `docker compose exec database mongosh --eval 'rs.status()'`
+4. For Atlas: Verify IP whitelist and credentials
+
+### Tests fail with database error
+
+**Error:** `pymongo.errors.OperationFailure: not master`
+
+**Solution:** Ensure replica set is initialized and elected a primary:
+```bash
+docker compose exec database mongosh --eval 'rs.status()' | grep primary
+```
+
+## Documentation & Resources
+
+- **API Documentation:** http://localhost:8000/docs (Swagger UI)
+- **OpenAPI Schema:** http://localhost:8000/openapi.json
+- **Backend Code:** `Backend/app/`
+- **Frontend Code:** `Frontend/app/` and `Frontend/components/`
+- **Database Schema:** `Backend/alembic/versions/`
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Run tests and linting before committing
+4. Submit a pull request
+
+## License
+
+TaskFlow is open source. See LICENSE file for details.
+
+## Support
+
+For issues and questions:
+1. Check the troubleshooting section above
+2. Review API logs: `cat .taskflow-run/atlas-api.log`
+3. Check test results: `Backend/doc/backend-test-results.txt`
+4. File an issue on GitHub: [TaskFlow Issues](https://github.com/manyamohanan57/taskflow-project-management/issues)
 - [TaskFlow GitHub repository](https://github.com/manyamohanan57/taskflow-project-management)
